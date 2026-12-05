@@ -1,0 +1,8 @@
+{
+  "name": "AI Decision Consequence Simulator",
+  "description": "Interactive decision consequence simulator combining Monte Carlo modeling, sensitivity analysis, causal dependency graphs, future branching, and structured AI explanations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
