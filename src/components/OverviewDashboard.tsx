@@ -24,6 +24,7 @@ import {
   DecisionInput,
   FullSimulationResult,
 } from '../types/decision';
+import { estimateDecisionImportance } from '../engine/importance';
 import { formatMoney, formatPct } from '../utils/format';
 
 interface OverviewDashboardProps {
@@ -61,6 +62,10 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
   const mostReversible = [...result.alternatives].sort(
     (a, b) => b.riskRegret.reversibilityScore - a.riskRegret.reversibilityScore
   )[0];
+  const importance = estimateDecisionImportance(
+    input,
+    result.alternatives.map((bundle) => bundle.consequenceGraph)
+  );
 
   const chartData = result.alternatives.map((b) => ({
     name: `Path ${b.alternative.code}`,
@@ -147,8 +152,8 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
         )}
       </section>
 
-      {/* 4-Column KPI Strip */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      {/* Decision KPI Strip */}
+      <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
         <div className="bg-white border border-slate-200 rounded-xl p-5">
           <div className="text-xs font-medium text-slate-500">
             Highest Monte Carlo Mean
@@ -196,7 +201,54 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
             Top driver: {result.sensitivity.variables[0]?.label || 'Revenue'}
           </div>
         </div>
+
+        <div
+          className="bg-white border border-slate-200 rounded-xl p-5"
+          title="Equal-weighted estimate from nonfinancial consequence-domain breadth, longest lock-in relative to the analysis horizon, and horizon length relative to 60 months. Informational only."
+        >
+          <div className="text-xs font-medium text-slate-500">Importance Indicator</div>
+          <div className="mt-2 text-2xl font-semibold text-slate-900 font-mono tabular-nums">
+            {importance.score}/100
+          </div>
+          <div className="mt-1.5 text-xs text-slate-600">
+            {importance.affectedDomains}/5 domains · lock-in {importance.irreversibilityPct}% · duration{' '}
+            {importance.durationPct}%
+          </div>
+          <div className="mt-2 text-[11px] leading-relaxed text-slate-500">
+            Transparent heuristic; does not affect calculations or rankings.
+          </div>
+        </div>
       </section>
+
+      {bestEvBundle && (
+        <section className="flex flex-col gap-4 rounded-xl border border-emerald-200 bg-emerald-50 p-5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" aria-hidden="true" />
+            <div>
+              <div className="text-xs font-semibold uppercase tracking-wide text-emerald-800">
+                Highest expected-value option
+              </div>
+              <h3 className="mt-1 text-base font-semibold text-slate-900">
+                {bestEvBundle.alternative.code}. {bestEvBundle.alternative.title}
+              </h3>
+              <p className="mt-1 text-xs leading-relaxed text-slate-700">
+                This option has the highest Monte Carlo mean ending savings. It is a financial-model
+                recommendation, not a substitute for your personal priorities.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              onSelectAlternative(bestEvBundle.alternative.id);
+              onNavigate('simulator');
+            }}
+            className="shrink-0 rounded-lg border border-emerald-300 bg-white px-3 py-2 text-xs font-medium text-emerald-800 transition hover:bg-emerald-100"
+          >
+            Inspect recommended option
+          </button>
+        </section>
+      )}
 
       {/* Scenario Comparison Chart & Alternative Matrix */}
       <section className="grid grid-cols-1 xl:grid-cols-12 gap-6">

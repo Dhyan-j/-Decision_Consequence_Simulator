@@ -31,3 +31,99 @@
     scroll-behavior: auto !important;
   }
 }
+
+.app-theme-shell {
+  --theme-page: #f4f6fb;
+  --theme-surface: #ffffff;
+  --theme-surface-raised: #f8f9fd;
+  --theme-text: #172033;
+  --theme-muted: #64748b;
+  --theme-border: #e2e8f0;
+  --theme-primary: #5b5ce2;
+  --theme-primary-hover: #4848c7;
+  --theme-primary-tint: #eef0ff;
+  --theme-secondary: #128b80;
+  --theme-accent: #d97706;
+  background-color: var(--theme-page);
+  color: var(--theme-text);
+  transition: background-color 180ms ease, color 180ms ease;
+}
+
+.app-theme-shell[data-app-theme='midnight'] {
+  --theme-page: #101827;
+  --theme-surface: #18243a;
+  --theme-surface-raised: #202f49;
+  --theme-text: #f1f5f9;
+  --theme-muted: #b6c2d2;
+  --theme-border: #34445e;
+  --theme-primary: #818cf8;
+  --theme-primary-hover: #6366f1;
+  --theme-primary-tint: #293258;
+  --theme-secondary: #5eead4;
+  --theme-accent: #fbbf24;
+}
+
+.app-theme-shell[data-app-theme='sage'] {
+  --theme-page: #f5f3ed;
+  --theme-surface: #fffefa;
+  --theme-surface-raised: #eeece3;
+  --theme-text: #25372f;
+  --theme-muted: #66776c;
+  --theme-border: #d9ded3;
+  --theme-primary: #376b57;
+  --theme-primary-hover: #285443;
+  --theme-primary-tint: #e6efe8;
+  --theme-secondary: #668f72;
+  --theme-accent: #bd6946;
+}
+
+.app-theme-shell [class~='bg-white'] {
+  background-color: var(--theme-surface) !important;
+}
+
+.app-theme-shell [class~='bg-slate-50'] {
+  background-color: var(--theme-page) !important;
+}
+
+.app-theme-shell [class~='bg-slate-100'] {
+  background-color: var(--theme-surface-raised) !important;
+}
+
+.app-theme-shell [class~='text-slate-900'],
+.app-theme-shell [class~='text-slate-950'],
+.app-theme-shell [class~='text-slate-800'] {
+  color: var(--theme-text) !important;
+}
+
+.app-theme-shell [class~='text-slate-700'],
+.app-theme-shell [class~='text-slate-600'],
+.app-theme-shell [class~='text-slate-500'] {
+  color: var(--theme-muted) !important;
+}
+
+.app-theme-shell [class~='border-slate-200'],
+.app-theme-shell [class~='border-slate-300'] {
+  border-color: var(--theme-border) !important;
+}
+
+.app-theme-shell [class~='bg-blue-700'],
+.app-theme-shell [class~='bg-indigo-600'] {
+  background-color: var(--theme-primary) !important;
+}
+
+.app-theme-shell [class~='hover:bg-blue-800']:hover,
+.app-theme-shell [class~='hover:bg-indigo-700']:hover {
+  background-color: var(--theme-primary-hover) !important;
+}
+
+.app-theme-shell [class~='text-blue-700'],
+.app-theme-shell [class~='text-blue-800'],
+.app-theme-shell [class~='text-indigo-700'],
+.app-theme-shell [class~='text-indigo-800'] {
+  color: var(--theme-primary) !important;
+}
+
+.app-theme-shell [class~='bg-blue-50'],
+.app-theme-shell [class~='bg-indigo-50'] {
+  background-color: var(--theme-primary-tint) !important;
+}

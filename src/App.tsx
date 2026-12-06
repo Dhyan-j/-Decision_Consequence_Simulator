@@ -7,6 +7,7 @@ import {
   FolderKanban,
   GitFork,
   Network,
+  Palette,
   Plus,
   ShieldCheck,
   SlidersHorizontal,
@@ -14,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { ConsequenceMapView } from './components/ConsequenceMapView';
+import { EverydayAssistantPage } from './components/EverydayAssistantPage';
 import {
   DecisionListSummary,
   EvidenceAndDecisionsView,
@@ -28,6 +30,8 @@ import {
 import { OverviewDashboard } from './components/OverviewDashboard';
 import { PossibilitiesFlowchartView } from './components/PossibilitiesFlowchartView';
 import { RiskSensitivityView } from './components/RiskSensitivityView';
+import { ThemeSettingsPage } from './components/ThemeSettingsPage';
+import type { AppTheme } from './components/ThemeSettingsPage';
 import { WhatIfLabView } from './components/WhatIfLabView';
 import {
   AIExplanationPayload,
@@ -73,6 +77,14 @@ const EXPLORE_TABS: {
 export default function App() {
   // Always begin cleanly on Stage 1 (Scenario Intake) — never overwhelm upfront
   const [stage, setStage] = useState<JourneyStage>('intake');
+  const [everydayPage, setEverydayPage] = useState(false);
+  const [themePage, setThemePage] = useState(false);
+  const [everydayPrompt, setEverydayPrompt] = useState('');
+  const [everydayClassificationReason, setEverydayClassificationReason] = useState('');
+  const [theme, setTheme] = useState<AppTheme>(() => {
+    const savedTheme = window.localStorage.getItem('dcs-app-theme');
+    return savedTheme === 'midnight' || savedTheme === 'sage' ? savedTheme : 'modern';
+  });
   const [exploreTab, setExploreTab] = useState<ExploreTab>('dashboard');
   const [whatIfSubMode, setWhatIfSubMode] = useState<'what-if' | 'branches'>('what-if');
   const [recordsSubMode, setRecordsSubMode] = useState<'evidence' | 'decisions' | 'reports'>(
@@ -112,6 +124,10 @@ export default function App() {
   useEffect(() => {
     refreshSavedList();
   }, [refreshSavedList]);
+
+  useEffect(() => {
+    window.localStorage.setItem('dcs-app-theme', theme);
+  }, [theme]);
 
   const loadDecisionIntoExplore = useCallback(
     async (targetId: string, openTab: ExploreTab = 'dashboard') => {
@@ -257,6 +273,8 @@ export default function App() {
   };
 
   const handleStartFreshScenario = () => {
+    setEverydayPage(false);
+    setThemePage(false);
     setDraft(createEmptyDecisionDraft());
     setLoadError(null);
     setStage('intake');
@@ -304,7 +322,8 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
+    <div className="app-theme-shell min-h-screen flex flex-col" data-app-theme={theme}>
+      <div className="flex min-w-0 flex-1 flex-col">
       {/* Clean Top Journey Header */}
       <header className="bg-white border-b border-slate-200 px-4 sm:px-6 py-3 sticky top-0 z-30">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
@@ -326,8 +345,9 @@ export default function App() {
           </div>
 
           {/* 4-Step Progressive Journey Indicator */}
-          <nav aria-label="Decision Workflow Steps" className="flex items-center gap-1 shrink-0">
-            {JOURNEY_STEPS.map((stepObj, idx) => {
+          {!everydayPage && !themePage ? (
+            <nav aria-label="Decision Workflow Steps" className="flex items-center gap-1 shrink-0">
+              {JOURNEY_STEPS.map((stepObj, idx) => {
               const isCurrent = stepObj.id === stage;
               const isCompleted = idx < currentStageIndex;
               const unlocked = canJumpToStep(stepObj.id);
@@ -367,8 +387,13 @@ export default function App() {
                   )}
                 </React.Fragment>
               );
-            })}
-          </nav>
+              })}
+            </nav>
+          ) : (
+            <div className="hidden sm:block text-xs font-semibold text-indigo-700">
+              {everydayPage ? 'Everyday assistant' : 'Theme settings'}
+            </div>
+          )}
 
           {/* Minimal Right Actions */}
           <div className="flex items-center gap-2 shrink-0">
@@ -382,7 +407,16 @@ export default function App() {
                 <span>Saved ({decisionsList.length})</span>
               </button>
             )}
-            {stage === 'explore' && input && result && (
+            <button
+              type="button"
+              onClick={() => setThemePage((current) => !current)}
+              aria-label={themePage ? 'Close theme settings' : 'Open theme settings'}
+              title="Themes"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
+            >
+              <Palette className="h-4 w-4" aria-hidden="true" />
+            </button>
+            {!themePage && stage === 'explore' && input && result && (
               <>
                 <button
                   type="button"
@@ -407,6 +441,14 @@ export default function App() {
 
       {/* Main Content */}
       <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 py-6">
+        {themePage ? (
+          <ThemeSettingsPage
+            theme={theme}
+            onChangeTheme={setTheme}
+            onBack={() => setThemePage(false)}
+          />
+        ) : (
+          <>
         {loadError && (
           <div className="mb-6 p-4 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800">
             {loadError}
@@ -414,7 +456,7 @@ export default function App() {
         )}
 
         {/* STAGES 1–3: Progressive Guided Builder (Only active step renders!) */}
-        {stage !== 'explore' && (
+        {!everydayPage && stage !== 'explore' && (
           <NewDecisionWizard
             step={stage}
             onStepChange={(next) => setStage(next)}
@@ -422,6 +464,19 @@ export default function App() {
             onChangeDraft={setDraft}
             onRunSimulation={(updated) => handleRunSimulation(updated)}
             simulating={simulating}
+            onEverydayPrompt={(prompt, reason) => {
+              setEverydayPrompt(prompt);
+              setEverydayClassificationReason(reason);
+              setEverydayPage(true);
+            }}
+          />
+        )}
+
+        {everydayPage && (
+          <EverydayAssistantPage
+            initialPrompt={everydayPrompt}
+            classificationReason={everydayClassificationReason}
+            onBack={() => setEverydayPage(false)}
           />
         )}
 
@@ -615,7 +670,10 @@ export default function App() {
             )}
           </div>
         )}
+          </>
+        )}
       </main>
+      </div>
 
       {/* Subtle Saved Decisions Drawer (Only rendered when user explicitly clicks Saved Decisions) */}
       {showSavedDrawer && (

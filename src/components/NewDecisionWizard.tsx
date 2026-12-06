@@ -31,6 +31,7 @@ interface NewDecisionWizardProps {
   onChangeDraft: React.Dispatch<React.SetStateAction<DecisionInput>>;
   onRunSimulation: (updated: DecisionInput) => Promise<void>;
   simulating: boolean;
+  onEverydayPrompt: (prompt: string, reason: string) => void;
 }
 
 const SAMPLE_PROMPTS = [
@@ -53,6 +54,10 @@ const SAMPLE_PROMPTS = [
     label: 'Raise ₹50L Seed vs Bootstrap',
     prompt:
       'Should our 4-person SaaS team raise ₹50,00,000 seed funding at 20% dilution or bootstrap profitably for 24 months?',
+  },
+  {
+    label: 'Plan a Simple Dinner',
+    prompt: 'Suggest a simple vegetarian dinner for four people using ingredients I can find locally.',
   },
 ];
 
@@ -104,6 +109,7 @@ export const NewDecisionWizard: React.FC<NewDecisionWizardProps> = ({
   onChangeDraft,
   onRunSimulation,
   simulating,
+  onEverydayPrompt,
 }) => {
   const [aiParsing, setAiParsing] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
@@ -124,6 +130,27 @@ export const NewDecisionWizard: React.FC<NewDecisionWizardProps> = ({
     setAiNotice(null);
     setValidationError(null);
     try {
+      const classifyRes = await fetch('/api/ai/classify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: draft.rawPrompt.trim() }),
+      });
+      const classifyData = await classifyRes.json();
+      if (!classifyRes.ok) {
+        throw new Error(classifyData.error || 'Failed to classify scenario.');
+      }
+
+      if (classifyData.classification?.workflow === 'everyday') {
+        onEverydayPrompt(
+          draft.rawPrompt.trim(),
+          classifyData.classification.reason || 'Routed to the everyday answer workflow.'
+        );
+        if (classifyData.aiNotice) {
+          setAiNotice(classifyData.aiNotice);
+        }
+        return;
+      }
+
       const res = await fetch('/api/ai/parse-decision', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -455,12 +482,11 @@ export const NewDecisionWizard: React.FC<NewDecisionWizardProps> = ({
         <section className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-10 space-y-6 shadow-xs">
           <div className="space-y-2">
             <h1 className="text-2xl sm:text-3xl font-semibold text-slate-900 tracking-tight">
-              What decision or scenario are you weighing?
+              What are you thinking about?
             </h1>
             <p className="text-sm text-slate-600 leading-relaxed">
-              Describe any real-life choice, business trade-off, or playful what-if in plain
-              language. First, AI will interpret your scenario and goals. Next, it will ask only
-              the clarifying questions needed before building your simulation.
+              Ask an everyday question or describe a high-impact decision. We’ll route everyday
+              questions to a separate assistant and guide serious decisions through analysis.
             </p>
           </div>
 
@@ -480,7 +506,7 @@ export const NewDecisionWizard: React.FC<NewDecisionWizardProps> = ({
                 onChangeDraft({ ...draft, rawPrompt: e.target.value });
               }}
               className="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none leading-relaxed"
-              placeholder='e.g., "Should I leave my ₹40,000/month job to start a business?" or "Should I adopt a husky while freelancing part-time?"'
+              placeholder='e.g., "Should I change careers?" or "Suggest an easy dinner for four."'
             />
           </div>
 

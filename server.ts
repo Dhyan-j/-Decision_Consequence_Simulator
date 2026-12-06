@@ -30,19 +30,39 @@ import {
 } from './server/db';
 import {
   analyzeCustomScenarioWithGemini,
+  answerEverydayPromptWithGemini,
+  classifyPromptWithGemini,
   explainSimulationWithGemini,
   parseDecisionWithGemini,
 } from './server/gemini';
 import {
   analyzeCustomScenarioLocally,
+  answerEverydayPromptLocally,
+  classifyPromptLocally,
   explainSimulationLocally,
   parseDecisionLocally,
 } from './server/localParser';
 
 function describeGeminiFallbackReason(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err);
+  const status =
+    err && typeof err === 'object' && 'status' in err
+      ? Number((err as { status?: unknown }).status)
+      : undefined;
   if (/leaked/i.test(msg)) {
-    return 'Gemini API key was rejected (403: reported as leaked). Replace GEMINI_API_KEY in AI Studio Secrets; structured locally in the meantime.';
+    return 'Gemini rejected the API key because it was reported as leaked. Revoke it and replace it with a new key; used a local fallback meanwhile.';
+  }
+  if (status === 429) {
+    return 'Gemini rate limit or quota reached. Check the API project quota and try again shortly; used a local fallback meanwhile.';
+  }
+  if (status === 401 || status === 403 || /API_KEY_INVALID|PERMISSION_DENIED/i.test(msg)) {
+    return 'Gemini rejected the API key or the key lacks permission. Check the key and its project access; used a local fallback meanwhile.';
+  }
+  if (status && status >= 500) {
+    return 'Gemini is temporarily experiencing a service issue. Try again shortly; used a local fallback meanwhile.';
+  }
+  if (/timeout|timed out|deadline/i.test(msg)) {
+    return 'Gemini took too long to respond. Try again; used a local fallback meanwhile.';
   }
   if (/not configured|API_KEY_INVALID|401|403|PERMISSION_DENIED/i.test(msg)) {
     return 'Gemini API key is missing or unauthorized. Configure a valid GEMINI_API_KEY in AI Studio Secrets; structured locally in the meantime.';
@@ -454,6 +474,68 @@ async function startServer() {
   });
 
   // AI Endpoints (Module 1, 2, 3, 13)
+  app.post('/api/ai/classify', async (req, res) => {
+    try {
+      const { prompt } = req.body as { prompt: string };
+      if (!prompt || prompt.trim().length < 8) {
+        res.status(400).json({ error: 'Please enter at least 8 characters.' });
+        return;
+      }
+      try {
+        const classification = await classifyPromptWithGemini(prompt.trim());
+        res.json({ classification, engine: 'gemini' });
+      } catch (geminiErr) {
+        const aiNotice = describeGeminiFallbackReason(geminiErr);
+        const classification = classifyPromptLocally(prompt.trim());
+        res.json({ classification, engine: 'local_fallback', aiNotice });
+      }
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message || 'Unable to classify prompt.' });
+    }
+  });
+
+  app.post('/api/ai/everyday', async (req, res) => {
+    try {
+      const { prompt, clarifications, isFollowUp } = req.body as {
+        prompt: string;
+        clarifications?: string[];
+        isFollowUp?: boolean;
+      };
+      if (!prompt || prompt.trim().length < 2) {
+        res.status(400).json({ error: 'Please enter a question.' });
+        return;
+      }
+      const additionalContext = Array.isArray(clarifications)
+        ? clarifications
+            .filter((answer): answer is string => typeof answer === 'string' && answer.trim().length > 0)
+            .map((answer, index) => `${index + 1}. ${answer.trim()}`)
+            .join('\n')
+        : '';
+      try {
+        const result = await answerEverydayPromptWithGemini(
+          prompt.trim(),
+          additionalContext,
+          isFollowUp === true
+        );
+        res.json({ result, engine: 'gemini' });
+      } catch (geminiErr) {
+        const status =
+          geminiErr && typeof geminiErr === 'object' && 'status' in geminiErr
+            ? Number((geminiErr as { status?: unknown }).status)
+            : undefined;
+        console.warn('Everyday Gemini request failed; returning local fallback.', {
+          status: Number.isFinite(status) ? status : undefined,
+          name: geminiErr instanceof Error ? geminiErr.name : 'UnknownError',
+        });
+        const aiNotice = describeGeminiFallbackReason(geminiErr);
+        const result = answerEverydayPromptLocally(prompt.trim(), additionalContext);
+        res.json({ result, engine: 'local_fallback', aiNotice });
+      }
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message || 'Unable to answer prompt.' });
+    }
+  });
+
   app.post('/api/ai/parse-decision', async (req, res) => {
     try {
       const { prompt } = req.body as { prompt: string };

@@ -8,7 +8,8 @@ import {
   RiskTolerance,
   ScenarioTone,
 } from '../src/types/decision';
-import { ParsedDecisionAIOutput } from './gemini';
+import type { EverydayWorkflowResult } from '../src/types/everyday';
+import type { ParsedDecisionAIOutput } from './gemini';
 
 function detectCurrency(prompt: string): { currency: string; locationContext: string } {
   const lower = prompt.toLowerCase();
@@ -530,4 +531,147 @@ export function explainSimulationLocally(
     disclaimer:
       'Generated deterministically from computed engine outputs (local analytical summary; configure a valid GEMINI_API_KEY in Secrets for Gemini natural-language synthesis).',
   };
+}
+
+export function classifyPromptLocally(rawPrompt: string): {
+  workflow: 'serious' | 'everyday';
+  confidence: number;
+  reason: string;
+} {
+  const lower = rawPrompt.toLowerCase();
+  const seriousPatterns =
+    /should i|should we|career|job|business|quit|mba|loan|invest|investment|salary|income|savings|budget|mortgage|funding|startup|education|insurance|debt|raise|bootstrap|financial|money|buy (a |an )?(house|car)|move to|retire|divorce|legal/i;
+
+  if (seriousPatterns.test(lower)) {
+    return {
+      workflow: 'serious',
+      confidence: 0.72,
+      reason: 'The prompt contains decision or financial/career signals that benefit from structured analysis.',
+    };
+  }
+
+  return {
+    workflow: 'everyday',
+    confidence: 0.7,
+    reason: 'The prompt appears to be a general everyday question rather than a high-impact structured decision.',
+  };
+}
+
+export function createEverydayFallbackResult(
+  rawPrompt: string,
+  additionalContext = ''
+): EverydayWorkflowResult {
+  const trimmed = rawPrompt.trim();
+  const lower = trimmed.toLowerCase();
+  const context = additionalContext.trim();
+  const isTravelPlan = /\b(trip|travel|itinerary|vacation|holiday)\b/i.test(trimmed);
+  const hasDestination = /\b(?:to|in|around|near)\s+(?:the\s+)?[a-z][a-z'-]+(?:\s+[a-z][a-z'-]+){0,2}\b/i.test(
+    trimmed
+  );
+  if (isTravelPlan && !hasDestination && !context) {
+    return {
+      status: 'clarify',
+      clarificationQuestions: [
+        'Which city or area are you visiting, how long is the trip, and what interests or budget should I plan around?',
+      ],
+      answer: '',
+      paths: [],
+      recommendedPathId: '',
+      recommendationReason: '',
+    };
+  }
+
+  let answer: string;
+  let titles: [string, string, string];
+  let steps: [string[], string[], string[]];
+  let tradeoffs: [string, string, string];
+  let recommendedPathIndex = 0;
+
+  if (/^hi\b|^hello\b|^hey\b/.test(lower)) {
+    answer = 'Hello! Ask a general question or describe an everyday task, and I can suggest a few ways to handle it.';
+    titles = ['Ask a direct question', 'Describe a task', 'Explore an idea'];
+    steps = [
+      ['State what you want to know.', 'Include any relevant context.'],
+      ['Describe the task and desired result.', 'Mention any limits such as time or tools.'],
+      ['Share the idea you want to explore.', 'Say what kind of help would be useful.'],
+    ];
+    tradeoffs = ['Fastest way to get a focused answer.', 'More context usually leads to more useful steps.', 'Best when you are still exploring possibilities.'];
+  } else if (/recipe|cook|breakfast|lunch|dinner|meal/.test(lower)) {
+    answer = context
+      ? `For an easy vegetarian dinner for four, simmer pasta with tomato, chickpeas, and vegetable stock; stir in spinach near the end. Adjust the seasonings and ingredients to fit the details you shared: ${context}.`
+      : 'For an easy vegetarian dinner, simmer pasta with tomato, chickpeas, and vegetable stock; stir in spinach near the end. Adjust the seasonings to taste.';
+    titles = ['Quickest meal', 'Balanced meal', 'Use-what-you-have meal'];
+    steps = [
+      ['Choose a quick-cooking base.', 'Add a protein and one vegetable.', 'Season simply and serve.'],
+      ['Combine a grain, protein, and vegetables.', 'Add a sauce or seasoning.', 'Adjust portions to suit the group.'],
+      ['List what is already available.', 'Choose a flexible recipe using those ingredients.', 'Swap ingredients as needed.'],
+    ];
+    tradeoffs = ['Saves time but offers less variety.', 'More balanced but may require more ingredients.', 'Reduces waste but may need substitutions.'];
+    recommendedPathIndex = 1;
+  } else if (/travel|trip|itinerary|visit|destination/.test(lower)) {
+    answer = context
+      ? `Use the trip details you provided (${context}) to prioritize a manageable route and leave room for changes.`
+      : 'A useful trip plan depends on destination, dates, budget, and the kinds of activities you enjoy.';
+    titles = ['Relaxed itinerary', 'Activity-focused itinerary', 'Flexible itinerary'];
+    steps = [
+      ['Pick one main activity per day.', 'Group nearby places together.', 'Leave open time for rest.'],
+      ['Choose top-priority activities first.', 'Check travel time between stops.', 'Book time-sensitive items in advance.'],
+      ['Select a few anchor activities.', 'Keep optional alternatives nearby.', 'Adjust each day to weather and energy.'],
+    ];
+    tradeoffs = ['Less rushed, but covers fewer attractions.', 'Fits more in, but needs tighter timing.', 'Adapts easily, but requires on-the-day choices.'];
+    recommendedPathIndex = 2;
+  } else if (/code|programming|javascript|typescript|python|debug|error/.test(lower)) {
+    answer = context
+      ? `I can use the technical details you shared (${context}) to help narrow down the next debugging step.`
+      : 'For a useful coding answer, include the relevant code, exact error, and what you expected to happen.';
+    titles = ['Reproduce the issue', 'Inspect the failing code', 'Build a minimal example'];
+    steps = [
+      ['Run the same steps that trigger the error.', 'Record the exact output.', 'Check whether it happens consistently.'],
+      ['Read the relevant code and stack trace.', 'Check inputs and assumptions.', 'Change one thing at a time.'],
+      ['Reduce the code to the smallest failing case.', 'Test it independently.', 'Add pieces back until the cause is clear.'],
+    ];
+    tradeoffs = ['Confirms the conditions but may not reveal the cause.', 'Directly targets the likely fault but can miss hidden inputs.', 'Makes patterns easier to see but takes setup time.'];
+  } else {
+    answer = context
+      ? `Considering the additional detail you provided (${context}), start with the smallest practical step that directly addresses your goal.`
+      : `For "${trimmed.slice(0, 120)}", start by defining the outcome you want, then choose a small practical first step.`;
+    titles = ['Simple first step', 'Structured approach', 'Alternative approach'];
+    steps = [
+      ['Clarify the immediate goal.', 'Take the smallest useful action.', 'Review whether it helped.'],
+      ['Break the task into smaller steps.', 'Handle the most important step first.', 'Check progress before continuing.'],
+      ['Try a different method or resource.', 'Compare it with the direct approach.', 'Keep the option that fits best.'],
+    ];
+    tradeoffs = ['Quick to try, though it may not cover every detail.', 'More thorough but takes extra time.', 'Can reveal new options but may involve some trial and error.'];
+  }
+
+  return {
+    status: 'complete',
+    clarificationQuestions: [],
+    answer,
+    paths: titles.map((title, index) => ({
+      id: `path-${index + 1}`,
+      title,
+      summary: `A practical way to handle: ${trimmed.slice(0, 80)}${context ? ` Tailored to: ${context.slice(0, 70)}` : ''}`,
+      steps: steps[index],
+      tradeoffs: tradeoffs[index],
+    })),
+    recommendedPathId: `path-${recommendedPathIndex + 1}`,
+    recommendationReason:
+      recommendedPathIndex === 1
+        ? 'This path is a balanced fit for the request, combining practicality with enough flexibility to adapt.'
+        : recommendedPathIndex === 2
+          ? 'This path preserves flexibility and is the most adaptable option for the scenario details provided.'
+          : 'This path is the most direct way to make progress on the stated goal.',
+  };
+}
+
+export function answerEverydayPromptLocally(
+  rawPrompt: string,
+  additionalContext = ''
+): EverydayWorkflowResult {
+  const result = createEverydayFallbackResult(rawPrompt, additionalContext);
+  if (result.status === 'complete') {
+    result.answer = `${result.answer} (Gemini is temporarily unavailable; this is a basic local fallback.)`;
+  }
+  return result;
 }

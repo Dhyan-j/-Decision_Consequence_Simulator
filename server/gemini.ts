@@ -8,6 +8,8 @@ import {
   MissingInfoItem,
   ScenarioTone,
 } from '../src/types/decision';
+import type { EverydayPath, EverydayWorkflowResult } from '../src/types/everyday';
+import { createEverydayFallbackResult } from './localParser';
 
 function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -390,6 +392,203 @@ RULES:
       parsed.secondOrderRipple || 'Compounds buffer and optionality over the full horizon.',
     sourceClassification: 'ai_hypothesis',
     createdAt: new Date().toISOString(),
+  };
+}
+
+export interface PromptClassification {
+  workflow: 'serious' | 'everyday';
+  confidence: number;
+  reason: string;
+}
+
+export async function classifyPromptWithGemini(rawPrompt: string): Promise<PromptClassification> {
+  const ai = getGeminiClient();
+  const response = await ai.models.generateContent({
+    model: 'gemini-4-hydrogen',
+    contents: `Classify this user prompt for routing to exactly one workflow.
+
+User prompt: "${rawPrompt}"
+
+Use "serious" for career, finance, investment, business, education, health, legal, major life, or high-impact decisions that may need structured assumptions and consequence analysis.
+Use "everyday" for general questions, casual advice, recipes, coding help, explanations, greetings, entertainment, travel suggestions, and ordinary low-risk questions.
+
+Be conservative: only use "serious" when the prompt is clearly decision-oriented or high-impact. Return a confidence from 0 to 1.`,
+    config: {
+      systemInstruction:
+        'Route prompts accurately. Do not answer the prompt; only classify it.',
+      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          workflow: { type: Type.STRING },
+          confidence: { type: Type.NUMBER },
+          reason: { type: Type.STRING },
+        },
+      },
+    },
+  });
+
+  const parsed = JSON.parse((response.text ?? '{}').trim()) as Partial<PromptClassification>;
+  return {
+    workflow: parsed.workflow === 'serious' ? 'serious' : 'everyday',
+    confidence: Math.min(1, Math.max(0, Number(parsed.confidence) || 0.5)),
+    reason: parsed.reason || 'Prompt was classified for the appropriate response workflow.',
+  };
+}
+
+export async function answerEverydayPromptWithGemini(
+  rawPrompt: string,
+  additionalContext = '',
+  isFollowUp = false
+): Promise<EverydayWorkflowResult> {
+  const ai = getGeminiClient();
+  const response = await ai.models.generateContent({
+    model: 'gemini-4-hydrogen',
+    contents: `Help the user complete this everyday task, question, or scenario.
+
+Original prompt:
+<prompt>${rawPrompt}</prompt>
+
+Additional information supplied by the user:
+<context>${additionalContext || '(none)'}</context>
+
+Clarification mode: ${isFollowUp ? 'FOLLOW-UP: do not ask more questions; complete the task using the provided details and state any necessary assumptions.' : 'INITIAL: if one to three essential details are missing, ask concise follow-up questions before completing the task. Do not ask for details that are not needed.'}
+
+Return:
+- needsClarification and up to 3 focused clarificationQuestions. If no follow-up is necessary, set needsClarification false and return no questions.
+- A practical answer that directly addresses the prompt.
+- Exactly 3 distinct, actionable paths relevant to this specific prompt. For ordinary questions, paths can be different ways to accomplish the task; they do not have to be major life choices.
+- Each path must include a concise title, summary, 2-4 ordered steps, and a realistic trade-off or consideration.
+- Select exactly one recommendedPathIndex (0, 1, or 2) as the best fit for the user's stated goal and constraints. Give a brief recommendationReason; do not imply it is universally best.
+
+Keep the answer practical and easy to understand. For health, legal, or other high-stakes topics, provide cautious general information and suggest appropriate professional help.`,
+    config: {
+      systemInstruction:
+        'You are a helpful everyday assistant. Ask for genuinely necessary context, then give clear actionable guidance. Never invent user-specific facts.',
+      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      maxOutputTokens: 2048,
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          needsClarification: { type: Type.BOOLEAN },
+          clarificationQuestions: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+          },
+          answer: { type: Type.STRING },
+          recommendedPathIndex: { type: Type.INTEGER },
+          recommendationReason: { type: Type.STRING },
+          paths: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                title: { type: Type.STRING },
+                summary: { type: Type.STRING },
+                steps: { type: Type.ARRAY, items: { type: Type.STRING } },
+                tradeoffs: { type: Type.STRING },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+
+  const parsed = JSON.parse((response.text ?? '{}').trim()) as {
+    needsClarification?: boolean;
+    clarificationQuestions?: string[];
+    answer?: string;
+    recommendedPathIndex?: number;
+    recommendationReason?: string;
+    paths?: Partial<EverydayPath>[];
+  };
+  const clarificationQuestions = (parsed.clarificationQuestions || [])
+    .filter((question): question is string => typeof question === 'string' && question.trim().length > 0)
+    .slice(0, 3)
+    .map((question) => question.trim());
+
+  const isTravelPlan = /\b(trip|travel|itinerary|vacation|holiday)\b/i.test(rawPrompt);
+  const hasDestination = /\b(?:to|in|around|near)\s+(?:the\s+)?[a-z][a-z'-]+(?:\s+[a-z][a-z'-]+){0,2}\b/i.test(
+    rawPrompt
+  );
+  if (!isFollowUp && isTravelPlan && !hasDestination) {
+    return {
+      status: 'clarify',
+      clarificationQuestions: [
+        'Which city or area are you visiting, how long is the trip, and what interests or budget should I plan around?',
+      ],
+      answer: '',
+      paths: [],
+      recommendedPathId: '',
+      recommendationReason: '',
+    };
+  }
+
+  if (!isFollowUp && parsed.needsClarification && clarificationQuestions.length > 0) {
+    return {
+      status: 'clarify',
+      clarificationQuestions,
+      answer: '',
+      paths: [],
+      recommendedPathId: '',
+      recommendationReason: '',
+    };
+  }
+
+  const fallback = createEverydayFallbackResult(rawPrompt, additionalContext);
+  const paths: EverydayPath[] = (parsed.paths || []).slice(0, 3).map((path, index) => ({
+    id: `path-${index + 1}`,
+    title:
+      typeof path.title === 'string' && path.title.trim()
+        ? path.title.trim()
+        : fallback.paths[index].title,
+    summary:
+      typeof path.summary === 'string' && path.summary.trim()
+        ? path.summary.trim()
+        : fallback.paths[index].summary,
+    steps:
+      Array.isArray(path.steps) &&
+      path.steps.some((step) => typeof step === 'string' && step.trim().length > 0)
+        ? path.steps
+            .filter((step): step is string => typeof step === 'string' && step.trim().length > 0)
+            .slice(0, 4)
+        : fallback.paths[index].steps,
+    tradeoffs:
+      typeof path.tradeoffs === 'string' && path.tradeoffs.trim()
+        ? path.tradeoffs.trim()
+        : fallback.paths[index].tradeoffs,
+  }));
+  while (paths.length < 3) {
+    const fallbackPath = fallback.paths[paths.length];
+    paths.push(fallbackPath);
+  }
+
+  const fallbackIndex = Math.max(
+    0,
+    fallback.paths.findIndex((path) => path.id === fallback.recommendedPathId)
+  );
+  const requestedIndex = Number(parsed.recommendedPathIndex);
+  const recommendationIndex =
+    Number.isInteger(requestedIndex) && requestedIndex >= 0 && requestedIndex < paths.length
+      ? requestedIndex
+      : fallbackIndex;
+
+  return {
+    status: 'complete',
+    clarificationQuestions: [],
+    answer:
+      typeof parsed.answer === 'string' && parsed.answer.trim()
+        ? parsed.answer.trim()
+        : fallback.answer,
+    paths,
+    recommendedPathId: paths[recommendationIndex].id,
+    recommendationReason:
+      typeof parsed.recommendationReason === 'string' && parsed.recommendationReason.trim()
+        ? parsed.recommendationReason.trim()
+        : fallback.recommendationReason,
   };
 }
 

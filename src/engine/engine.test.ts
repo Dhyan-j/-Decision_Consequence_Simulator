@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDemoIndiaBusinessDecision } from './demoData';
+import { estimateDecisionImportance } from './importance';
 import { runFullSimulation } from './index';
 import { runMonteCarlo } from './montecarlo';
 import {
@@ -8,6 +9,54 @@ import {
   simulateBranchFromState,
   simulateScenario,
 } from './simulator';
+
+test('decision importance is transparent and works without financial inputs', () => {
+  const demo = createDemoIndiaBusinessDecision();
+  demo.timeHorizonMonths = 24;
+  demo.alternatives.forEach((alternative) => {
+    alternative.reversibilityLockInMonths = 12;
+  });
+  demo.finance = {
+    ...demo.finance,
+    currentMonthlySalary: 0,
+    monthlyPersonalExpenses: 0,
+    monthlyEmiDebt: 0,
+    existingSavings: 0,
+    emergencyFund: 0,
+    annualSalaryGrowthPct: 0,
+    dependentsCount: 0,
+    hasEmployerHealthInsurance: false,
+    monthlyHealthInsuranceReplacementCost: 0,
+    alternativeJobRecoveryMonths: 0,
+  };
+  const domains = ['career', 'personal_lifestyle'] as const;
+  const graph = {
+    nodes: domains.map((domain, index) => ({
+      id: `node-${index}`,
+      alternativeId: 'alt-a',
+      title: `Impact ${index}`,
+      order: 'direct' as const,
+      domain,
+      polarity: 'neutral' as const,
+      explanation: '',
+      triggerCondition: '',
+      relatedVariables: [],
+      potentialImpact: '',
+      confidence: 'moderate' as const,
+      evidenceStatus: 'user_fact' as const,
+      causalType: 'causal_hypothesis' as const,
+    })),
+  };
+
+  const estimate = estimateDecisionImportance(demo, [graph]);
+
+  assert.deepEqual(estimate, {
+    score: 43,
+    affectedDomains: 2,
+    irreversibilityPct: 50,
+    durationPct: 40,
+  });
+});
 
 test('keep-job deterministic scenario accumulates net cash flow accurately', () => {
   const demo = createDemoIndiaBusinessDecision();
